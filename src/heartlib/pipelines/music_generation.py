@@ -154,29 +154,24 @@ class HeartMuLaGenPipeline:
     def _unload(self):
         if not self.lazy_load:
             return
+
+        def _empty_cache(device: torch.device):
+            if device.type == "cuda":
+                torch.cuda.empty_cache()
+            elif device.type == "mps" and hasattr(torch, "mps"):
+                torch.mps.empty_cache()
+
         if isinstance(self._mula, HeartMuLa):
             print(f"You have set lazy_load=True. Unloading HeartMuLa from device.")
-            print(
-                f"CUDA memory before unloading: {torch.cuda.memory_allocated(self.mula_device) / 1024**3:.2f} GB"
-            )
             del self._mula
             gc.collect()
-            torch.cuda.empty_cache()
-            print(
-                f"CUDA memory after unloading: {torch.cuda.memory_allocated(self.mula_device) / 1024**3:.2f} GB"
-            )
+            _empty_cache(self.mula_device)
             self._mula = None
         if isinstance(self._codec, HeartCodec):
             print(f"You have set lazy_load=True. Unloading HeartCodec from device.")
-            print(
-                f"CUDA memory before unloading: {torch.cuda.memory_allocated(self.codec_device) / 1024**3:.2f} GB"
-            )
             del self._codec
             gc.collect()
-            torch.cuda.empty_cache()
-            print(
-                f"CUDA memory after unloading: {torch.cuda.memory_allocated(self.codec_device) / 1024**3:.2f} GB"
-            )
+            _empty_cache(self.codec_device)
             self._codec = None
         return
 
@@ -339,7 +334,11 @@ class HeartMuLaGenPipeline:
         frames = model_outputs["frames"].to(self.codec_device)
         wav = self.codec.detokenize(frames)
         self._unload()
-        torchaudio.save(save_path, wav.to(torch.float32).cpu(), 48000)
+        try:
+            torchaudio.save(save_path, wav.to(torch.float32).cpu(), 48000)
+        except (ImportError, OSError, RuntimeError):
+            import soundfile as sf
+            sf.write(save_path, wav.to(torch.float32).cpu().numpy().T, 48000)
 
     def __call__(self, inputs: Dict[str, Any], **kwargs):
         preprocess_kwargs, forward_kwargs, postprocess_kwargs = (
